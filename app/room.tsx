@@ -447,8 +447,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         <button className="primary" disabled={!connected}>Load</button></div>
     </form>}
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="roomGrid">
-    <div className="stage" ref={stage}>
+    <div className="roomGrid" ref={stage}>
+    <div className="stage">
       <div className="screen" ref={screen}>
         {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
           onEnd={() => { if (hostRef.current) change({ playing: false, time: player.current?.read().time ?? 0 }); }}
@@ -495,8 +495,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           style={{ "--fill": `${volumePercent}%` } as React.CSSProperties}
           value={muted ? 0 : volume} onChange={(e) => changeVolume(Number(e.target.value))} />
         <button className="iconButton" onClick={() => void toggleFullscreen()}
-          aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen with controls"}
-          title={fullscreen ? "Exit fullscreen (F)" : "Fullscreen with controls (F)"}>
+          aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen with controls and chat"}
+          title={fullscreen ? "Exit fullscreen (F)" : "Fullscreen with controls and chat (F)"}>
           {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
         </button>
         <button className="iconButton" onClick={() => void toggleVideoFullscreen()}

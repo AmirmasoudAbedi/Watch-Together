@@ -25,7 +25,7 @@ There is no database and no custom server. The site is a static Next.js export, 
 - Live connection status, participant avatars with a host badge, and optional display names
 - Floating emoji reactions everyone in the room can send
 - Simple room chat with join/leave notes — nothing is stored, messages live only while you're in the room
-- Two fullscreen modes: with controls, or video only (nothing else on screen)
+- Two fullscreen modes: with controls and chat, or video only (nothing else on screen)
 - Warm, dark "cozy cinema" interface with [Feather icons](https://feathericons.com)
 - Fully static: deploy it to GitHub Pages, Netlify, or any static host
 
@@ -65,7 +65,7 @@ There is no database and no custom server. The site is a static Next.js export, 
 | `Space` or `K` | Play / pause (host) |
 | `←` or `J` | Back 10 seconds (host) |
 | `→` or `L` | Forward 10 seconds (host) |
-| `F` | Fullscreen with controls |
+| `F` | Fullscreen with controls and chat |
 | `Shift+F` | Video-only fullscreen |
 | `M` | Mute / unmute |
 
