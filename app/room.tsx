@@ -5,6 +5,7 @@ import { createClient, type PubSubClient, type RealtimeChannel } from "@ably/pub
 import { parseVideo, position, validPlayback, type Playback } from "../lib/video";
 import { createId } from "../lib/id";
 import { Player, type PlayerHandle } from "./player";
+import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from "./icons";
 
 type Person = { id: string; host: boolean };
 type Message = { sender: string; state?: Playback; target?: string };
@@ -31,8 +32,11 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [clock, setClock] = useState(0);
   const [copied, setCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const channel = useRef<RealtimeChannel | null>(null);
   const isReady = useRef(false);
   const hostRef = useRef(false);
@@ -52,7 +56,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     state.current = next;
     if (changed) {
       isReady.current = false;
-      setReady(false); setDuration(0); setMediaError(""); setBlocked(false);
+      setReady(false); setDuration(0); setMediaError(""); setBlocked(false); setScrub(null);
     }
     setPlayback(next);
     setClock(position(next));
@@ -172,6 +176,12 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     };
   }, [id, attempt, publish, send, store]);
 
+  useEffect(() => {
+    const update = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+
   function change(next: Partial<Playback>) {
     if (!hostRef.current || !online.current) return;
     const current = state.current;
@@ -188,6 +198,35 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     const current = state.current;
     player.current?.apply(position(current), current.playing);
     setDuration(player.current?.read().duration ?? 0);
+  }
+  const canControl = host && ready && connected;
+  function toggle() {
+    if (canControl) change({ playing: !state.current.playing });
+  }
+  function skip(seconds: number) {
+    if (!canControl) return;
+    const now = player.current ? player.current.read().time : position(state.current);
+    change({ time: Math.max(0, Math.min(duration || Infinity, now + seconds)) });
+  }
+  function commitSeek() {
+    if (scrub === null) return;
+    const time = scrub;
+    setScrub(null);
+    change({ time });
+  }
+  function clickScreen() {
+    if (blocked) {
+      setBlocked(false);
+      player.current?.apply(position(state.current), state.current.playing);
+    } else toggle();
+  }
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await stage.current?.requestFullscreen();
+    } catch {
+      setError("Fullscreen is not available in this browser.");
+    }
   }
   async function copyLink() {
     if (["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) {
@@ -222,21 +261,45 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         <button className="primary" disabled={!connected}>Load</button></div>
     </form>}
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="screen">
-      {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
-        onEnd={() => { if (hostRef.current) change({ playing: false, time: player.current?.read().time ?? 0 }); }}
-        onError={(message) => { setMediaError(message); setReady(false); isReady.current = false; }}
-        onBlocked={() => setBlocked(true)} /> : <p>{host ? "Load a video to start" : "Waiting for a video"}</p>}
+    <div className="stage" ref={stage}>
+      <div className="screen">
+        {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
+          onEnd={() => { if (hostRef.current) change({ playing: false, time: player.current?.read().time ?? 0 }); }}
+          onError={(message) => { setMediaError(message); setReady(false); isReady.current = false; }}
+          onBlocked={() => setBlocked(true)} /> : <p>{host ? "Load a video to start" : "Waiting for a video"}</p>}
+        {source && <div className={`screenOverlay${canControl || blocked ? " clickable" : ""}`} onClick={clickScreen}>
+          {!playback.playing && ready && <span className="centerPlay"><PlayIcon /></span>}
+        </div>}
+      </div>
+      {blocked && <p className="enableRow"><button onClick={clickScreen}>Enable playback</button></p>}
+      {source && <div className="controls">
+        <button className="iconButton" disabled={!canControl} onClick={toggle}
+          aria-label={playback.playing ? "Pause" : "Play"} title={playback.playing ? "Pause" : "Play"}>
+          {playback.playing ? <PauseIcon /> : <PlayIcon />}
+        </button>
+        <button className="iconButton skipButton" disabled={!canControl} onClick={() => skip(-10)}
+          aria-label="Back 10 seconds" title="Back 10 seconds">
+          <RotateCcwIcon /><span>10</span>
+        </button>
+        <button className="iconButton skipButton" disabled={!canControl} onClick={() => skip(10)}
+          aria-label="Forward 10 seconds" title="Forward 10 seconds">
+          <RotateCwIcon /><span>10</span>
+        </button>
+        <span className="time">{formatTime(scrub ?? clock)}</span>
+        <input aria-label="Seek video" type="range" min={0} max={duration || 1} step={0.1}
+          value={Math.min(scrub ?? clock, duration || 1)}
+          disabled={!canControl || !duration}
+          onChange={(e) => setScrub(Number(e.target.value))}
+          onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek} />
+        <span className="time">{formatTime(duration)}</span>
+        <button className="iconButton" onClick={() => void toggleFullscreen()}
+          aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+          title={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
+          {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
+        </button>
+      </div>}
+      {!host && source && <p className="muted">Playback is controlled by the host.</p>}
     </div>
     {mediaError && <p className="error" role="alert">{mediaError}</p>}
-    {blocked && <p><button onClick={() => { setBlocked(false); player.current?.apply(position(state.current), state.current.playing); }}>Enable playback</button></p>}
-    {source && <div className="controls">
-      {host && <button disabled={!ready || !connected} onClick={() => change({ playing: !state.current.playing })}>{playback.playing ? "Pause" : "Play"}</button>}
-      <span className="time">{formatTime(clock)}</span>
-      <input aria-label="Seek video" type="range" min={0} max={duration || 1} step={0.1} value={Math.min(clock, duration || 1)}
-        disabled={!host || !ready || !connected || !duration} onChange={(e) => change({ time: Number(e.target.value) })} />
-      <span className="time">{formatTime(duration)}</span>
-    </div>}
-    {!host && source && <p className="muted">Playback is controlled by the host.</p>}
   </section>;
 }

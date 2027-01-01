@@ -9,7 +9,7 @@ A minimal, static watch room for YouTube and direct MP4/WebM/MKV links. Ably Pub
 3. Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_ABLY_KEY` to the key.
 4. Run `npm install`, then `npm run dev`. Open http://localhost:3000.
 
-Create a room, copy its link, and open it in another browser or device. The host loads a video URL and uses Play, Pause, and the seek bar. Guests follow the host automatically. Browsers may require a click on **Enable playback** before allowing sound.
+Create a room, copy its link, and open it in another browser or device. The host loads a video URL and controls playback with the play/pause and ±10 second buttons, the progress bar, or by clicking the video. Everyone can use the fullscreen button. Guests follow the host automatically. Browsers may require a click on **Enable playback** before allowing sound.
 
 For a phone on the same Wi-Fi, open the app on the PC using its LAN address, such as `http://192.168.1.20:3000`, then create a room and copy the link. A `localhost` link points to the device opening it. Find the PC's Wi-Fi IPv4 address with `ipconfig` on Windows. The development server listens on all interfaces by default. If local access is unavailable, use the HTTPS Netlify deployment instead.
 
