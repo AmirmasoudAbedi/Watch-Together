@@ -24,6 +24,8 @@ There is no database and no custom server. The site is a static Next.js export, 
 - Keyboard shortcuts (see below)
 - Live connection status, participant avatars with a host badge, and optional display names
 - Floating emoji reactions everyone in the room can send
+- Simple room chat with join/leave notes — nothing is stored, messages live only while you're in the room
+- Two fullscreen modes: with controls, or video only (nothing else on screen)
 - Warm, dark "cozy cinema" interface with [Feather icons](https://feathericons.com)
 - Fully static: deploy it to GitHub Pages, Netlify, or any static host
 
@@ -42,7 +44,7 @@ There is no database and no custom server. The site is a static Next.js export, 
 1. Open the room link you received, or paste it (or just the room ID) into **Join a room** on the home page.
 2. Wait for the host to load a video. Playback then follows the host.
 3. Your volume, mute, and fullscreen are yours — they don't affect anyone else.
-4. Set your name in the **Your name** field so others see who you are, and use the reaction buttons under the video to float an emoji over the screen for everyone.
+4. Set your name in the **Your name** field so others see who you are, use the reaction buttons under the video to float an emoji over the screen for everyone, and chat in the panel next to the video.
 5. If your browser blocks sound from starting automatically, click **Enable playback** once.
 
 ### Controls
@@ -63,7 +65,8 @@ There is no database and no custom server. The site is a static Next.js export, 
 | `Space` or `K` | Play / pause (host) |
 | `←` or `J` | Back 10 seconds (host) |
 | `→` or `L` | Forward 10 seconds (host) |
-| `F` | Fullscreen |
+| `F` | Fullscreen with controls |
+| `Shift+F` | Video-only fullscreen |
 | `M` | Mute / unmute |
 
 Shortcuts are ignored while you are typing in a text field.

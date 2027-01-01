@@ -5,11 +5,12 @@ import { createClient, type PubSubClient, type RealtimeChannel } from "@ably/pub
 import { parseVideo, position, validPlayback, type Playback } from "../lib/video";
 import { createId } from "../lib/id";
 import { Player, type PlayerHandle } from "./player";
-import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon, VolumeIcon, VolumeLowIcon, VolumeXIcon } from "./icons";
+import { Maximize2Icon, MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon, SendIcon, VolumeIcon, VolumeLowIcon, VolumeXIcon } from "./icons";
 
 type Person = { id: string; host: boolean; name: string };
-type Message = { sender: string; state?: Playback; target?: string; emoji?: string; reactionId?: string };
+type Message = { sender: string; state?: Playback; target?: string; emoji?: string; reactionId?: string; text?: string; chatId?: string; name?: string };
 type Reaction = { id: string; emoji: string; left: number };
+type ChatMessage = { id: string; sender: string; name: string; text: string; at: number; system?: boolean };
 const REACTIONS = ["❤️", "😂", "🔥", "👏", "😮"];
 const AVATAR_COLORS = ["#e9a13b", "#d97757", "#a3b18a", "#7fb3b0", "#c39bd3", "#e5989b"];
 function cleanName(value: unknown): string {
@@ -54,9 +55,13 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [muted, setMuted] = useState(false);
   const [nameInput, setNameInput] = useState("");
   const [reactions, setReactions] = useState<Reaction[]>([]);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
+  const chatList = useRef<HTMLDivElement>(null);
   const channel = useRef<RealtimeChannel | null>(null);
   const isReady = useRef(false);
   const hostRef = useRef(false);
@@ -65,6 +70,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const online = useRef(false);
   const nameRef = useRef("");
   const seenReactions = useRef(new Set<string>());
+  const seenChat = useRef(new Set<string>());
+  const knownPeople = useRef<Map<string, Person> | null>(null);
 
   const send = useCallback((event: string, payload: Message) => {
     if (!online.current || !channel.current) return;
@@ -82,6 +89,12 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       setReactions((current) => current.filter((r) => r.id !== reactionId));
       seenReactions.current.delete(reactionId);
     }, 2600);
+  }, []);
+
+  const addChat = useCallback((message: ChatMessage) => {
+    if (seenChat.current.has(message.id)) return;
+    seenChat.current.add(message.id);
+    setChat((current) => [...current.slice(-99), message]);
   }, []);
 
   const store = useCallback((next: Playback) => {
@@ -133,6 +146,21 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           member.clientId && typeof member.data?.host === "boolean"
             ? [{ id: member.clientId, host: member.data.host, name: cleanName(member.data.name) }] : []);
         valid.sort((a, b) => Number(b.host) - Number(a.host) || a.name.localeCompare(b.name));
+        if (knownPeople.current) {
+          for (const person of valid) {
+            if (!knownPeople.current.has(person.id) && person.id !== self.current) {
+              addChat({ id: createId(), sender: person.id, name: person.name, at: Date.now(), system: true,
+                text: `${person.name || (person.host ? "Host" : "Guest")} joined` });
+            }
+          }
+          for (const person of knownPeople.current.values()) {
+            if (!valid.some((p) => p.id === person.id) && person.id !== self.current) {
+              addChat({ id: createId(), sender: person.id, name: person.name, at: Date.now(), system: true,
+                text: `${person.name || (person.host ? "Host" : "Guest")} left` });
+            }
+          }
+        }
+        knownPeople.current = new Map(valid.map((person) => [person.id, person]));
         setPeople(valid);
         const nextHost = valid.find((p) => p.host)?.id ?? "";
         if (!creator && hostId.current && hostId.current !== nextHost) {
@@ -191,6 +219,15 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
             addReaction(payload.reactionId, payload.emoji);
           }
         });
+        await roomChannel.subscribe("chat", (message) => {
+          const payload = message.data as Message | undefined;
+          const text = typeof payload?.text === "string" ? payload.text.trim().slice(0, 500) : "";
+          if (active && payload && message.clientId === payload.sender && text &&
+            typeof payload.chatId === "string") {
+            addChat({ id: payload.chatId, sender: payload.sender,
+              name: cleanName(payload.name), text, at: Date.now() });
+          }
+        });
         await roomChannel.presence.subscribe(() => { void refreshPresence(); });
         if (!active) return;
         await roomChannel.presence.enter({ host: creator, name: nameRef.current });
@@ -217,7 +254,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       channel.current = null; hostId.current = "";
       client.close();
     };
-  }, [id, attempt, publish, send, store, addReaction]);
+  }, [id, attempt, publish, send, store, addReaction, addChat]);
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -236,6 +273,11 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   useEffect(() => {
     if (ready) player.current?.setVolume(volume, muted);
   }, [volume, muted, ready]);
+
+  useEffect(() => {
+    const list = chatList.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [chat]);
 
   function change(next: Partial<Playback>) {
     if (!hostRef.current || !online.current) return;
@@ -307,14 +349,28 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       void channel.current.presence.update({ host: hostRef.current, name: next }).catch(() => {});
     }
   }
+  function sendChat() {
+    const text = chatInput.trim().slice(0, 500);
+    if (!text || !connected) return;
+    const chatId = createId();
+    addChat({ id: chatId, sender: self.current, name: nameRef.current, text, at: Date.now() });
+    send("chat", { sender: self.current, chatId, name: nameRef.current, text });
+    setChatInput("");
+  }
+  async function toggleVideoFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await screen.current?.requestFullscreen();
+    } catch { /* fullscreen unsupported (e.g. iPhone Safari) */ }
+  }
   function sendReaction(emoji: string) {
     const reactionId = createId();
     addReaction(reactionId, emoji);
     send("reaction", { sender: self.current, emoji, reactionId });
   }
 
-  const actions = useRef({ toggle, skip, toggleFullscreen, toggleMute });
-  actions.current = { toggle, skip, toggleFullscreen, toggleMute };
+  const actions = useRef({ toggle, skip, toggleFullscreen, toggleVideoFullscreen, toggleMute });
+  actions.current = { toggle, skip, toggleFullscreen, toggleVideoFullscreen, toggleMute };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -324,6 +380,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       if (key === " " || key === "k") { e.preventDefault(); actions.current.toggle(); }
       else if (key === "arrowleft" || key === "j") { e.preventDefault(); actions.current.skip(-10); }
       else if (key === "arrowright" || key === "l") { e.preventDefault(); actions.current.skip(10); }
+      else if (key === "f" && e.shiftKey) void actions.current.toggleVideoFullscreen();
       else if (key === "f") void actions.current.toggleFullscreen();
       else if (key === "m") actions.current.toggleMute();
     };
@@ -390,8 +447,9 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         <button className="primary" disabled={!connected}>Load</button></div>
     </form>}
     {error && <p className="error" role="alert">{error}</p>}
+    <div className="roomGrid">
     <div className="stage" ref={stage}>
-      <div className="screen">
+      <div className="screen" ref={screen}>
         {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
           onEnd={() => { if (hostRef.current) change({ playing: false, time: player.current?.read().time ?? 0 }); }}
           onError={(message) => { setMediaError(message); setReady(false); isReady.current = false; }}
@@ -437,9 +495,13 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           style={{ "--fill": `${volumePercent}%` } as React.CSSProperties}
           value={muted ? 0 : volume} onChange={(e) => changeVolume(Number(e.target.value))} />
         <button className="iconButton" onClick={() => void toggleFullscreen()}
-          aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-          title={fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}>
+          aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen with controls"}
+          title={fullscreen ? "Exit fullscreen (F)" : "Fullscreen with controls (F)"}>
           {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
+        </button>
+        <button className="iconButton" onClick={() => void toggleVideoFullscreen()}
+          aria-label="Video only fullscreen" title="Video only fullscreen (Shift+F)">
+          <Maximize2Icon />
         </button>
       </div>}
       {source && <div className="reactionBar" aria-label="Send a reaction">
@@ -451,6 +513,36 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         ))}
       </div>}
       {!host && source && <p className="muted">Playback is controlled by the host.</p>}
+    </div>
+    <aside className="chatPanel" aria-label="Room chat">
+      <h2>Chat</h2>
+      <div className="chatList" ref={chatList}>
+        {chat.length === 0 && <p className="muted chatEmpty">No messages yet. Say hi.</p>}
+        {chat.map((message) => message.system
+          ? <p key={message.id} className="chatSystem">{message.text}</p>
+          : <div key={message.id} className={`chatMessage${message.sender === self.current ? " self" : ""}`}>
+              <span className="avatar chatAvatar" style={{ background: avatarColor(message.sender) }} aria-hidden="true">
+                {(message.name || "G").charAt(0).toUpperCase()}
+              </span>
+              <div className="chatBody">
+                <p className="chatMeta">
+                  <span className="chatName">{message.name || "Guest"}</span>
+                  <span className="chatTime">{new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                </p>
+                <p className="chatText">{message.text}</p>
+              </div>
+            </div>)}
+      </div>
+      <form className="chatForm" onSubmit={(e) => { e.preventDefault(); sendChat(); }}>
+        <input aria-label="Chat message" placeholder={connected ? "Message…" : "Connecting…"}
+          maxLength={500} value={chatInput} disabled={!connected}
+          onChange={(e) => setChatInput(e.target.value)} />
+        <button className="primary iconButton" disabled={!connected || !chatInput.trim()}
+          aria-label="Send message" title="Send">
+          <SendIcon />
+        </button>
+      </form>
+    </aside>
     </div>
     {mediaError && <p className="error" role="alert">{mediaError}</p>}
   </section>;
