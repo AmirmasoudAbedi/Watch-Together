@@ -381,3 +381,33 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
   border-radius: 999px;
 }
 .chatList::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+/* Fixed chat height: chat matches the player column, messages scroll inside */
+@media (min-width: 861px) {
+  .roomGrid { display: block; position: relative; padding-right: 318px; }
+  .chatPanel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 300px;
+    height: auto;
+  }
+  .roomGrid:fullscreen { display: block; padding-right: 338px; }
+  .roomGrid:fullscreen .chatPanel { width: 320px; }
+  .roomGrid:fullscreen .stage { height: 100%; }
+}
+@media (max-width: 860px) {
+  .chatPanel { height: 340px; }
+  .roomGrid:fullscreen { display: block; position: relative; padding-right: 240px; }
+  .roomGrid:fullscreen .chatPanel {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: 230px;
+    height: auto;
+  }
+  .roomGrid:fullscreen .stage { height: 100%; }
+}
+.chatList { min-height: 0; }
