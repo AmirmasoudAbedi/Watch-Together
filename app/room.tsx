@@ -30,10 +30,14 @@ function cleanItems(value: unknown): PlaylistItem[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => { const clean = cleanItem(item); return clean ? [clean] : []; }).slice(0, 50);
 }
-function itemLabel(item: PlaylistItem): string {
+function youtubeId(item: PlaylistItem): string | null {
+  const source = parseVideo(item.url);
+  return source?.kind === "youtube" ? source.url : null;
+}
+function itemLabel(item: PlaylistItem, titles: Record<string, string>): string {
   const source = parseVideo(item.url);
   if (!source) return item.url;
-  if (source.kind === "youtube") return `YouTube · ${source.url}`;
+  if (source.kind === "youtube") return titles[source.url] ?? `YouTube · ${source.url}`;
   try { return decodeURIComponent(new URL(source.url).pathname.split("/").pop() || source.url); }
   catch { return source.url; }
 }
@@ -81,6 +85,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [queue, setQueue] = useState<PlaylistItem[]>([]);
   const [pending, setPending] = useState<PlaylistItem[]>([]);
   const [suggestUrl, setSuggestUrl] = useState("");
+  const [titles, setTitles] = useState<Record<string, string>>({});
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -98,6 +103,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const knownPeople = useRef<Map<string, Person> | null>(null);
   const queueRef = useRef<PlaylistItem[]>([]);
   const pendingRef = useRef<PlaylistItem[]>([]);
+  const titleAttempts = useRef(new Set<string>());
 
   const send = useCallback((event: string, payload: Message) => {
     if (!online.current || !channel.current) return;
@@ -328,6 +334,26 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     const list = chatList.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [chat]);
+
+  useEffect(() => {
+    const ids = [...queue, ...pending]
+      .map(youtubeId)
+      .filter((id): id is string => Boolean(id) && !titleAttempts.current.has(id as string));
+    for (const id of ids) {
+      titleAttempts.current.add(id);
+      const watch = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+      fetch(`https://noembed.com/embed?url=${watch}`)
+        .then((response) => response.ok ? response.json() : Promise.reject(new Error("oembed")))
+        .catch(() => fetch(`https://www.youtube.com/oembed?url=${watch}&format=json`)
+          .then((response) => response.ok ? response.json() : Promise.reject(new Error("oembed"))))
+        .then((data: { title?: unknown }) => {
+          if (typeof data.title === "string" && data.title.trim()) {
+            setTitles((current) => ({ ...current, [id]: data.title as string }));
+          }
+        })
+        .catch(() => { /* keep the YouTube · id label */ });
+    }
+  }, [queue, pending]);
 
   function change(next: Partial<Playback>) {
     if (!hostRef.current || !online.current) return;
@@ -628,7 +654,9 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           <h3>Suggestions</h3>
           <ul className="playlistList">
             {pending.map((item) => <li key={item.id} className="playlistItem pendingItem">
-              <span className="playlistLabel" title={item.url}>{itemLabel(item)}</span>
+              {youtubeId(item) && <img className="playlistThumb" alt="" loading="lazy"
+                src={`https://i.ytimg.com/vi/${youtubeId(item)}/mqdefault.jpg`} />}
+              <span className="playlistLabel" title={itemLabel(item, titles)}>{itemLabel(item, titles)}</span>
               <span className="playlistBy">{item.by || "Guest"}</span>
               {host
                 ? <span className="playlistActions">
@@ -645,7 +673,9 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           ? <ol className="playlistList">
               {queue.map((item, index) => <li key={item.id} className="playlistItem">
                 <span className="playlistIndex">{index + 1}</span>
-                <span className="playlistLabel" title={item.url}>{itemLabel(item)}</span>
+                {youtubeId(item) && <img className="playlistThumb" alt="" loading="lazy"
+                src={`https://i.ytimg.com/vi/${youtubeId(item)}/mqdefault.jpg`} />}
+              <span className="playlistLabel" title={itemLabel(item, titles)}>{itemLabel(item, titles)}</span>
                 <span className="playlistBy">{item.by || "Guest"}</span>
                 {host && <span className="playlistActions">
                   <button className="iconButton" aria-label="Play this video" title="Play now"

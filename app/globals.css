@@ -456,3 +456,7 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
 /* Clean fullscreen: video, controls, reactions and chat only */
 .roomGrid:fullscreen .playlistPanel,
 .roomGrid:fullscreen .stage > .muted { display: none; }
+.playlistThumb {
+  width: 72px; height: 40px; flex: none;
+  object-fit: cover; border-radius: 8px; background: var(--panel);
+}
