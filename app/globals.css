@@ -460,3 +460,4 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
   width: 72px; height: 40px; flex: none;
   object-fit: cover; border-radius: 8px; background: var(--panel);
 }
+.installButton { margin-left: auto; padding: 7px 14px; font-size: 13px; border-radius: 999px; }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Room } from "./room";
+import { PwaButton } from "./pwa";
 import { createId } from "../lib/id";
 
 const roomPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -41,7 +42,7 @@ export default function Home() {
     navigate(id);
   }
   return <main className="shell">
-    <header className="header"><span className="mark" aria-hidden="true">▶</span><span>Watch Together</span></header>
+    <header className="header"><span className="mark" aria-hidden="true">▶</span><span>Watch Together</span><PwaButton /></header>
     {room ? <Room key={room} id={room} onLeave={() => navigate(null)} /> :
       <section className="home">
         <h1>Watch together</h1>
