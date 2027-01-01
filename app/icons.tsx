@@ -106,3 +106,25 @@ export function SendIcon() {
     </Icon>
   );
 }
+
+export function CheckIcon() {
+  return <Icon><polyline points="20 6 9 17 4 12" /></Icon>;
+}
+
+export function XIcon() {
+  return (
+    <Icon>
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </Icon>
+  );
+}
+
+export function SkipForwardIcon() {
+  return (
+    <Icon>
+      <polygon points="5 4 15 12 5 20 5 4" />
+      <line x1="19" y1="5" x2="19" y2="19" />
+    </Icon>
+  );
+}

@@ -413,3 +413,42 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
 .chatList { min-height: 0; }
 .chatMessage.grouped { margin-top: -8px; }
 .chatAvatarSpacer { width: 24px; flex: none; }
+
+.playlistPanel {
+  margin-top: 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+}
+.playlistHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.playlistPanel h2 { font-size: 15px; margin: 0; }
+.playlistPanel h3 {
+  font-size: 12px; margin: 16px 0 8px; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .6px;
+}
+.nextButton { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; }
+.nextButton .icon { width: 16px; height: 16px; }
+.suggestForm { display: flex; gap: 8px; margin-top: 12px; }
+.suggestForm input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 999px; font-size: 14px; }
+.playlistList { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.playlistItem {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 12px; padding: 7px 10px; font-size: 14px;
+}
+.pendingItem { border-style: dashed; }
+.playlistIndex {
+  width: 22px; height: 22px; flex: none; display: grid; place-items: center;
+  border-radius: 50%; background: var(--panel); color: var(--muted);
+  font-size: 12px; font-weight: 700;
+}
+.playlistLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.playlistBy { color: var(--muted); font-size: 12px; flex: none; }
+.playlistWaiting { color: var(--muted); font-size: 12px; font-style: italic; flex: none; }
+.playlistActions { display: inline-flex; gap: 4px; flex: none; }
+.playlistActions .iconButton { width: 32px; height: 32px; }
+.playlistActions .icon { width: 16px; height: 16px; }
+.acceptButton { color: #7bc47f; }
+.denyButton { color: #e5989b; }
+.playlistEmpty { font-size: 14px; margin: 12px 0 2px; }

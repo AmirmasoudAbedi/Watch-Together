@@ -25,6 +25,7 @@ There is no database and no custom server. The site is a static Next.js export, 
 - Live connection status, participant avatars with a host badge, and optional display names
 - Floating emoji reactions everyone in the room can send
 - Simple room chat with join/leave notes — nothing is stored, messages live only while you're in the room
+- Playlist: anyone can suggest a video, the host accepts or denies it, then plays from the queue (auto-plays the next one when a video ends)
 - Two fullscreen modes: with controls and chat, or video only (nothing else on screen)
 - Warm, dark "cozy cinema" interface with [Feather icons](https://feathericons.com)
 - Fully static: deploy it to GitHub Pages, Netlify, or any static host

@@ -5,16 +5,37 @@ import { createClient, type PubSubClient, type RealtimeChannel } from "@ably/pub
 import { parseVideo, position, validPlayback, type Playback } from "../lib/video";
 import { createId } from "../lib/id";
 import { Player, type PlayerHandle } from "./player";
-import { Maximize2Icon, MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon, SendIcon, VolumeIcon, VolumeLowIcon, VolumeXIcon } from "./icons";
+import { CheckIcon, Maximize2Icon, MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon, SendIcon, SkipForwardIcon, VolumeIcon, VolumeLowIcon, VolumeXIcon, XIcon } from "./icons";
 
 type Person = { id: string; host: boolean; name: string };
-type Message = { sender: string; state?: Playback; target?: string; emoji?: string; reactionId?: string; text?: string; chatId?: string; name?: string };
+type PlaylistItem = { id: string; url: string; by: string };
+type Message = { sender: string; state?: Playback; target?: string; emoji?: string; reactionId?: string;
+  text?: string; chatId?: string; name?: string; item?: PlaylistItem;
+  queue?: PlaylistItem[]; pending?: PlaylistItem[] };
 type Reaction = { id: string; emoji: string; left: number };
 type ChatMessage = { id: string; sender: string; name: string; text: string; at: number; system?: boolean };
 const REACTIONS = ["❤️", "😂", "🔥", "👏", "😮"];
 const AVATAR_COLORS = ["#e9a13b", "#d97757", "#a3b18a", "#7fb3b0", "#c39bd3", "#e5989b"];
 function cleanName(value: unknown): string {
   return typeof value === "string" ? value.trim().slice(0, 24) : "";
+}
+function cleanItem(value: unknown): PlaylistItem | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as PlaylistItem;
+  if (typeof item.id !== "string" || !item.id || typeof item.url !== "string" ||
+    item.url.length > 2000 || !parseVideo(item.url)) return null;
+  return { id: item.id.slice(0, 64), url: item.url, by: cleanName(item.by) };
+}
+function cleanItems(value: unknown): PlaylistItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => { const clean = cleanItem(item); return clean ? [clean] : []; }).slice(0, 50);
+}
+function itemLabel(item: PlaylistItem): string {
+  const source = parseVideo(item.url);
+  if (!source) return item.url;
+  if (source.kind === "youtube") return `YouTube · ${source.url}`;
+  try { return decodeURIComponent(new URL(source.url).pathname.split("/").pop() || source.url); }
+  catch { return source.url; }
 }
 function avatarColor(seed: string): string {
   let hash = 0;
@@ -57,6 +78,9 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
+  const [queue, setQueue] = useState<PlaylistItem[]>([]);
+  const [pending, setPending] = useState<PlaylistItem[]>([]);
+  const [suggestUrl, setSuggestUrl] = useState("");
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -72,6 +96,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const seenReactions = useRef(new Set<string>());
   const seenChat = useRef(new Set<string>());
   const knownPeople = useRef<Map<string, Person> | null>(null);
+  const queueRef = useRef<PlaylistItem[]>([]);
+  const pendingRef = useRef<PlaylistItem[]>([]);
 
   const send = useCallback((event: string, payload: Message) => {
     if (!online.current || !channel.current) return;
@@ -96,6 +122,14 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     seenChat.current.add(message.id);
     setChat((current) => [...current.slice(-99), message]);
   }, []);
+
+  const applyPlaylist = useCallback((nextQueue: PlaylistItem[], nextPending: PlaylistItem[]) => {
+    queueRef.current = nextQueue; pendingRef.current = nextPending;
+    setQueue(nextQueue); setPending(nextPending);
+  }, []);
+  const broadcastPlaylist = useCallback(() => {
+    send("playlist", { sender: self.current, queue: queueRef.current, pending: pendingRef.current });
+  }, [send]);
 
   const store = useCallback((next: Playback) => {
     const changed = sourceKey(state.current) !== sourceKey(next);
@@ -194,6 +228,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
             const current = state.current;
             const time = isReady.current && player.current ? player.current.read().time : position(current);
             send("state", { sender: self.current, target: payload.sender, state: { ...current, time, at: Date.now() } });
+            broadcastPlaylist();
           }
         });
         await roomChannel.subscribe("state", (message) => {
@@ -228,6 +263,21 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
               name: cleanName(payload.name), text, at: Date.now() });
           }
         });
+        await roomChannel.subscribe("suggest", (message) => {
+          const payload = message.data as Message | undefined;
+          const item = cleanItem(payload?.item);
+          if (!active || !creator || !payload || message.clientId !== payload.sender || !item) return;
+          if (pendingRef.current.some((p) => p.id === item.id) ||
+            queueRef.current.some((q) => q.id === item.id)) return;
+          applyPlaylist(queueRef.current, [...pendingRef.current.slice(-49), item]);
+          broadcastPlaylist();
+        });
+        await roomChannel.subscribe("playlist", (message) => {
+          const payload = message.data as Message | undefined;
+          if (!active || creator || !payload || message.clientId !== payload.sender ||
+            payload.sender !== hostId.current) return;
+          applyPlaylist(cleanItems(payload.queue), cleanItems(payload.pending));
+        });
         await roomChannel.presence.subscribe(() => { void refreshPresence(); });
         if (!active) return;
         await roomChannel.presence.enter({ host: creator, name: nameRef.current });
@@ -254,7 +304,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       channel.current = null; hostId.current = "";
       client.close();
     };
-  }, [id, attempt, publish, send, store, addReaction, addChat]);
+  }, [id, attempt, publish, send, store, addReaction, addChat, applyPlaylist, broadcastPlaylist]);
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -363,6 +413,49 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       else await screen.current?.requestFullscreen();
     } catch { /* fullscreen unsupported (e.g. iPhone Safari) */ }
   }
+  function submitSuggestion() {
+    const url = suggestUrl.trim();
+    if (!parseVideo(url)) { setError("Enter a YouTube, MP4, WebM or MKV URL to suggest."); return; }
+    setError("");
+    const item: PlaylistItem = { id: createId(), url, by: nameRef.current };
+    if (hostRef.current) {
+      applyPlaylist([...queueRef.current.slice(-49), item], pendingRef.current);
+      broadcastPlaylist();
+    } else {
+      applyPlaylist(queueRef.current, [...pendingRef.current.slice(-49), item]);
+      send("suggest", { sender: self.current, item });
+    }
+    setSuggestUrl("");
+  }
+  function acceptSuggestion(id: string) {
+    const item = pendingRef.current.find((p) => p.id === id);
+    if (!item || !hostRef.current) return;
+    applyPlaylist([...queueRef.current.slice(-49), item],
+      pendingRef.current.filter((p) => p.id !== id));
+    broadcastPlaylist();
+  }
+  function denySuggestion(id: string) {
+    if (!hostRef.current) return;
+    applyPlaylist(queueRef.current, pendingRef.current.filter((p) => p.id !== id));
+    broadcastPlaylist();
+  }
+  function removeFromQueue(id: string) {
+    if (!hostRef.current) return;
+    applyPlaylist(queueRef.current.filter((q) => q.id !== id), pendingRef.current);
+    broadcastPlaylist();
+  }
+  function playFromPlaylist(id: string) {
+    const item = queueRef.current.find((q) => q.id === id);
+    const source = item ? parseVideo(item.url) : null;
+    if (!item || !source || !hostRef.current) return;
+    applyPlaylist(queueRef.current.filter((q) => q.id !== id), pendingRef.current);
+    broadcastPlaylist();
+    change({ source, time: 0, playing: true });
+  }
+  function playNext() {
+    const next = queueRef.current[0];
+    if (next) playFromPlaylist(next.id);
+  }
   function sendReaction(emoji: string) {
     const reactionId = createId();
     addReaction(reactionId, emoji);
@@ -451,7 +544,11 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     <div className="stage">
       <div className="screen" ref={screen}>
         {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
-          onEnd={() => { if (hostRef.current) change({ playing: false, time: player.current?.read().time ?? 0 }); }}
+          onEnd={() => {
+            if (!hostRef.current) return;
+            if (queueRef.current.length > 0) playNext();
+            else change({ playing: false, time: player.current?.read().time ?? 0 });
+          }}
           onError={(message) => { setMediaError(message); setReady(false); isReady.current = false; }}
           onBlocked={() => setBlocked(true)} /> : <p>{host ? "Load a video to start" : "Waiting for a video"}</p>}
         {source && <div className={`screenOverlay${canControl || blocked ? " clickable" : ""}`} onClick={clickScreen}>
@@ -513,6 +610,56 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         ))}
       </div>}
       {!host && source && <p className="muted">Playback is controlled by the host.</p>}
+      <div className="playlistPanel">
+        <div className="playlistHead">
+          <h2>Playlist{queue.length > 0 ? ` · ${queue.length}` : ""}</h2>
+          {host && queue.length > 0 && <button className="nextButton" disabled={!connected} onClick={playNext}>
+            <SkipForwardIcon /> Play next
+          </button>}
+        </div>
+        <form className="suggestForm" onSubmit={(e) => { e.preventDefault(); submitSuggestion(); }}>
+          <input aria-label="Suggest a video" type="url" placeholder="YouTube, MP4, WebM or MKV link"
+            value={suggestUrl} disabled={!connected} onChange={(e) => setSuggestUrl(e.target.value)} />
+          <button className="primary" disabled={!connected || !suggestUrl.trim()}>
+            {host ? "Add" : "Suggest"}
+          </button>
+        </form>
+        {pending.length > 0 && <>
+          <h3>Suggestions</h3>
+          <ul className="playlistList">
+            {pending.map((item) => <li key={item.id} className="playlistItem pendingItem">
+              <span className="playlistLabel" title={item.url}>{itemLabel(item)}</span>
+              <span className="playlistBy">{item.by || "Guest"}</span>
+              {host
+                ? <span className="playlistActions">
+                    <button className="iconButton acceptButton" aria-label="Accept suggestion" title="Accept"
+                      onClick={() => acceptSuggestion(item.id)}><CheckIcon /></button>
+                    <button className="iconButton denyButton" aria-label="Deny suggestion" title="Deny"
+                      onClick={() => denySuggestion(item.id)}><XIcon /></button>
+                  </span>
+                : <span className="playlistWaiting">waiting for host</span>}
+            </li>)}
+          </ul>
+        </>}
+        {queue.length > 0
+          ? <ol className="playlistList">
+              {queue.map((item, index) => <li key={item.id} className="playlistItem">
+                <span className="playlistIndex">{index + 1}</span>
+                <span className="playlistLabel" title={item.url}>{itemLabel(item)}</span>
+                <span className="playlistBy">{item.by || "Guest"}</span>
+                {host && <span className="playlistActions">
+                  <button className="iconButton" aria-label="Play this video" title="Play now"
+                    disabled={!connected} onClick={() => playFromPlaylist(item.id)}><PlayIcon /></button>
+                  <button className="iconButton denyButton" aria-label="Remove from playlist" title="Remove"
+                    onClick={() => removeFromQueue(item.id)}><XIcon /></button>
+                </span>}
+              </li>)}
+            </ol>
+          : <p className="muted playlistEmpty">
+              {host ? "Nothing queued yet. Add a video or accept a suggestion."
+                : "Nothing queued yet. Suggest a video for the host."}
+            </p>}
+      </div>
     </div>
     <aside className="chatPanel" aria-label="Room chat">
       <h2>Chat</h2>
