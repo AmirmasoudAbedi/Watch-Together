@@ -411,3 +411,5 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
   .roomGrid:fullscreen .stage { height: 100%; }
 }
 .chatList { min-height: 0; }
+.chatMessage.grouped { margin-top: -8px; }
+.chatAvatarSpacer { width: 24px; flex: none; }

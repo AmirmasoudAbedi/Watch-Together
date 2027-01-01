@@ -518,20 +518,27 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       <h2>Chat</h2>
       <div className="chatList" ref={chatList}>
         {chat.length === 0 && <p className="muted chatEmpty">No messages yet. Say hi.</p>}
-        {chat.map((message) => message.system
-          ? <p key={message.id} className="chatSystem">{message.text}</p>
-          : <div key={message.id} className={`chatMessage${message.sender === self.current ? " self" : ""}`}>
-              <span className="avatar chatAvatar" style={{ background: avatarColor(message.sender) }} aria-hidden="true">
-                {(message.name || "G").charAt(0).toUpperCase()}
-              </span>
-              <div className="chatBody">
-                <p className="chatMeta">
-                  <span className="chatName">{message.name || "Guest"}</span>
-                  <span className="chatTime">{new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                </p>
-                <p className="chatText">{message.text}</p>
-              </div>
-            </div>)}
+        {chat.map((message, index) => {
+          if (message.system) return <p key={message.id} className="chatSystem">{message.text}</p>;
+          const previous = chat[index - 1];
+          const grouped = Boolean(previous && !previous.system &&
+            previous.sender === message.sender && message.at - previous.at < 5 * 60 * 1000);
+          return <div key={message.id}
+            className={`chatMessage${message.sender === self.current ? " self" : ""}${grouped ? " grouped" : ""}`}>
+            {grouped
+              ? <span className="chatAvatarSpacer" aria-hidden="true" />
+              : <span className="avatar chatAvatar" style={{ background: avatarColor(message.sender) }} aria-hidden="true">
+                  {(message.name || "G").charAt(0).toUpperCase()}
+                </span>}
+            <div className="chatBody">
+              {!grouped && <p className="chatMeta">
+                <span className="chatName">{message.name || "Guest"}</span>
+                <span className="chatTime">{new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+              </p>}
+              <p className="chatText">{message.text}</p>
+            </div>
+          </div>;
+        })}
       </div>
       <form className="chatForm" onSubmit={(e) => { e.preventDefault(); sendChat(); }}>
         <input aria-label="Chat message" placeholder={connected ? "Message…" : "Connecting…"}
