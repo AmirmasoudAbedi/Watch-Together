@@ -452,3 +452,7 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
 .acceptButton { color: #7bc47f; }
 .denyButton { color: #e5989b; }
 .playlistEmpty { font-size: 14px; margin: 12px 0 2px; }
+
+/* Clean fullscreen: video, controls, reactions and chat only */
+.roomGrid:fullscreen .playlistPanel,
+.roomGrid:fullscreen .stage > .muted { display: none; }
