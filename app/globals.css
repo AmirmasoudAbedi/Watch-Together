@@ -461,3 +461,11 @@ html { scrollbar-width: auto; scrollbar-color: #4a3826 var(--bg); }
   object-fit: cover; border-radius: 8px; background: var(--panel);
 }
 .installButton { margin-left: auto; padding: 7px 14px; font-size: 13px; border-radius: 999px; }
+.screen { transition: box-shadow 1.2s ease; }
+.cohostBadge { background: var(--panel); color: var(--accent); border: 1px solid var(--accent); }
+.cohostButton {
+  padding: 2px 8px; font-size: 11px; border-radius: 999px;
+  color: var(--muted); background: transparent;
+}
+.cohostButton:hover { color: var(--accent); border-color: var(--accent); }
+.typingLine { min-height: 18px; font-size: 12px; color: var(--muted); font-style: italic; margin-top: 8px; }

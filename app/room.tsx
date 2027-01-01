@@ -11,7 +11,7 @@ type Person = { id: string; host: boolean; name: string };
 type PlaylistItem = { id: string; url: string; by: string };
 type Message = { sender: string; state?: Playback; target?: string; emoji?: string; reactionId?: string;
   text?: string; chatId?: string; name?: string; item?: PlaylistItem;
-  queue?: PlaylistItem[]; pending?: PlaylistItem[] };
+  queue?: PlaylistItem[]; pending?: PlaylistItem[]; cohosts?: string[] };
 type Reaction = { id: string; emoji: string; left: number };
 type ChatMessage = { id: string; sender: string; name: string; text: string; at: number; system?: boolean };
 const REACTIONS = ["❤️", "😂", "🔥", "👏", "😮"];
@@ -86,6 +86,10 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [pending, setPending] = useState<PlaylistItem[]>([]);
   const [suggestUrl, setSuggestUrl] = useState("");
   const [titles, setTitles] = useState<Record<string, string>>({});
+  const [cohosts, setCohosts] = useState<string[]>([]);
+  const [selfId, setSelfId] = useState("");
+  const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
+  const [glow, setGlow] = useState("rgba(233, 161, 59, 0.28)");
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -104,6 +108,9 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const queueRef = useRef<PlaylistItem[]>([]);
   const pendingRef = useRef<PlaylistItem[]>([]);
   const titleAttempts = useRef(new Set<string>());
+  const cohostsRef = useRef<string[]>([]);
+  const controllerRef = useRef(false);
+  const lastTyping = useRef(0);
 
   const send = useCallback((event: string, payload: Message) => {
     if (!online.current || !channel.current) return;
@@ -137,6 +144,15 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     send("playlist", { sender: self.current, queue: queueRef.current, pending: pendingRef.current });
   }, [send]);
 
+  const applyCohosts = useCallback((list: string[]) => {
+    cohostsRef.current = list;
+    controllerRef.current = hostRef.current || list.includes(self.current);
+    setCohosts(list);
+  }, []);
+  const broadcastCohosts = useCallback(() => {
+    send("cohosts", { sender: self.current, cohosts: cohostsRef.current });
+  }, [send]);
+
   const store = useCallback((next: Playback) => {
     const changed = sourceKey(state.current) !== sourceKey(next);
     state.current = next;
@@ -162,8 +178,10 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     setNameInput(nameRef.current);
     const creator = sessionStorage.getItem(`watch-host:${id}`) === "yes";
     hostRef.current = creator;
+    controllerRef.current = creator;
     setHost(creator);
     self.current = createId();
+    setSelfId(self.current);
     let active = true;
     let initialized = false;
     let presenceVersion = 0;
@@ -202,6 +220,10 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         }
         knownPeople.current = new Map(valid.map((person) => [person.id, person]));
         setPeople(valid);
+        if (creator && cohostsRef.current.some((id) => !valid.some((person) => person.id === id))) {
+          applyCohosts(cohostsRef.current.filter((id) => valid.some((person) => person.id === id)));
+          broadcastCohosts();
+        }
         const nextHost = valid.find((p) => p.host)?.id ?? "";
         if (!creator && hostId.current && hostId.current !== nextHost) {
           store(empty());
@@ -230,16 +252,18 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       try {
         await roomChannel.subscribe("request", (message) => {
           const payload = message.data as Message | undefined;
-          if (active && creator && payload && message.clientId === payload.sender) {
+          if (active && controllerRef.current && payload && message.clientId === payload.sender) {
             const current = state.current;
             const time = isReady.current && player.current ? player.current.read().time : position(current);
             send("state", { sender: self.current, target: payload.sender, state: { ...current, time, at: Date.now() } });
             broadcastPlaylist();
+            if (creator) broadcastCohosts();
           }
         });
         await roomChannel.subscribe("state", (message) => {
           const payload = message.data as Message | undefined;
-          if (!active || creator || !payload || message.clientId !== payload.sender || payload.sender !== hostId.current ||
+          if (!active || !payload || message.clientId !== payload.sender || payload.sender === self.current ||
+            (payload.sender !== hostId.current && !cohostsRef.current.includes(payload.sender)) ||
             (payload.target && payload.target !== self.current) || !validPlayback(payload.state)) return;
           const next = payload.state;
           if (next.revision < state.current.revision) return;
@@ -267,12 +291,30 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
             typeof payload.chatId === "string") {
             addChat({ id: payload.chatId, sender: payload.sender,
               name: cleanName(payload.name), text, at: Date.now() });
+            setTyping((current) => {
+              const next = { ...current };
+              delete next[payload.sender];
+              return next;
+            });
           }
+        });
+        await roomChannel.subscribe("typing", (message) => {
+          const payload = message.data as Message | undefined;
+          if (!active || !payload || message.clientId !== payload.sender || payload.sender === self.current) return;
+          setTyping((current) => ({ ...current,
+            [payload.sender]: { name: cleanName(payload.name), until: Date.now() + 3500 } }));
+        });
+        await roomChannel.subscribe("cohosts", (message) => {
+          const payload = message.data as Message | undefined;
+          if (!active || creator || !payload || message.clientId !== payload.sender ||
+            payload.sender !== hostId.current || !Array.isArray(payload.cohosts)) return;
+          applyCohosts(payload.cohosts.filter((id): id is string =>
+            typeof id === "string" && id.length <= 64).slice(0, 20));
         });
         await roomChannel.subscribe("suggest", (message) => {
           const payload = message.data as Message | undefined;
           const item = cleanItem(payload?.item);
-          if (!active || !creator || !payload || message.clientId !== payload.sender || !item) return;
+          if (!active || !controllerRef.current || !payload || message.clientId !== payload.sender || !item) return;
           if (pendingRef.current.some((p) => p.id === item.id) ||
             queueRef.current.some((q) => q.id === item.id)) return;
           applyPlaylist(queueRef.current, [...pendingRef.current.slice(-49), item]);
@@ -280,8 +322,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         });
         await roomChannel.subscribe("playlist", (message) => {
           const payload = message.data as Message | undefined;
-          if (!active || creator || !payload || message.clientId !== payload.sender ||
-            payload.sender !== hostId.current) return;
+          if (!active || !payload || message.clientId !== payload.sender || payload.sender === self.current ||
+            (payload.sender !== hostId.current && !cohostsRef.current.includes(payload.sender))) return;
           applyPlaylist(cleanItems(payload.queue), cleanItems(payload.pending));
         });
         await roomChannel.presence.subscribe(() => { void refreshPresence(); });
@@ -310,7 +352,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       channel.current = null; hostId.current = "";
       client.close();
     };
-  }, [id, attempt, publish, send, store, addReaction, addChat, applyPlaylist, broadcastPlaylist]);
+  }, [id, attempt, publish, send, store, addReaction, addChat, applyPlaylist, broadcastPlaylist, applyCohosts, broadcastCohosts]);
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -355,8 +397,53 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     }
   }, [queue, pending]);
 
+  useEffect(() => {
+    if (Object.keys(typing).length === 0) return;
+    const timer = window.setInterval(() => {
+      setTyping((current) => Object.fromEntries(
+        Object.entries(current).filter(([, value]) => value.until > Date.now())));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [typing]);
+
+  const glowKey = sourceKey(playback);
+  useEffect(() => {
+    const source = playback.source;
+    if (!source) { setGlow("rgba(233, 161, 59, 0.28)"); return; }
+    const canvas = document.createElement("canvas");
+    canvas.width = 16; canvas.height = 9;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    const sample = (image: CanvasImageSource) => {
+      try {
+        context.drawImage(image, 0, 0, 16, 9);
+        const data = context.getImageData(0, 0, 16, 9).data;
+        let r = 0, g = 0, b = 0, count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          r += data[i]; g += data[i + 1]; b += data[i + 2]; count++;
+        }
+        r /= count; g /= count; b /= count;
+        const boost = Math.max(r, g, b) > 0 ? Math.min(2.2, 175 / Math.max(r, g, b)) : 1;
+        setGlow(`rgba(${Math.round(Math.min(255, r * boost))}, ${Math.round(Math.min(255, g * boost))}, ${Math.round(Math.min(255, b * boost))}, 0.45)`);
+      } catch { /* tainted canvas (no CORS): keep the warm fallback */ }
+    };
+    if (source.kind === "youtube") {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.onload = () => sample(image);
+      image.src = `https://i.ytimg.com/vi/${source.url}/mqdefault.jpg`;
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const video = screen.current?.querySelector("video");
+      if (video && video.readyState >= 2 && !video.paused) sample(video);
+    }, 800);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [glowKey]);
+
   function change(next: Partial<Playback>) {
-    if (!hostRef.current || !online.current) return;
+    if (!controllerRef.current || !online.current) return;
     const current = state.current;
     const nextState: Playback = {
       ...current, time: isReady.current && player.current ? player.current.read().time : position(current),
@@ -372,7 +459,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     player.current?.apply(position(current), current.playing);
     setDuration(player.current?.read().duration ?? 0);
   }
-  const canControl = host && ready && connected;
+  const controller = host || cohosts.includes(selfId);
+  const canControl = controller && ready && connected;
   function toggle() {
     if (canControl) change({ playing: !state.current.playing });
   }
@@ -444,7 +532,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     if (!parseVideo(url)) { setError("Enter a YouTube, MP4, WebM or MKV URL to suggest."); return; }
     setError("");
     const item: PlaylistItem = { id: createId(), url, by: nameRef.current };
-    if (hostRef.current) {
+    if (controllerRef.current) {
       applyPlaylist([...queueRef.current.slice(-49), item], pendingRef.current);
       broadcastPlaylist();
     } else {
@@ -455,25 +543,25 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   }
   function acceptSuggestion(id: string) {
     const item = pendingRef.current.find((p) => p.id === id);
-    if (!item || !hostRef.current) return;
+    if (!item || !controllerRef.current) return;
     applyPlaylist([...queueRef.current.slice(-49), item],
       pendingRef.current.filter((p) => p.id !== id));
     broadcastPlaylist();
   }
   function denySuggestion(id: string) {
-    if (!hostRef.current) return;
+    if (!controllerRef.current) return;
     applyPlaylist(queueRef.current, pendingRef.current.filter((p) => p.id !== id));
     broadcastPlaylist();
   }
   function removeFromQueue(id: string) {
-    if (!hostRef.current) return;
+    if (!controllerRef.current) return;
     applyPlaylist(queueRef.current.filter((q) => q.id !== id), pendingRef.current);
     broadcastPlaylist();
   }
   function playFromPlaylist(id: string) {
     const item = queueRef.current.find((q) => q.id === id);
     const source = item ? parseVideo(item.url) : null;
-    if (!item || !source || !hostRef.current) return;
+    if (!item || !source || !controllerRef.current) return;
     applyPlaylist(queueRef.current.filter((q) => q.id !== id), pendingRef.current);
     broadcastPlaylist();
     change({ source, time: 0, playing: true });
@@ -481,6 +569,21 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   function playNext() {
     const next = queueRef.current[0];
     if (next) playFromPlaylist(next.id);
+  }
+  function toggleCohost(personId: string) {
+    if (!host) return;
+    const next = cohostsRef.current.includes(personId)
+      ? cohostsRef.current.filter((id) => id !== personId)
+      : [...cohostsRef.current, personId];
+    applyCohosts(next);
+    broadcastCohosts();
+  }
+  function maybeTyping(value: string) {
+    if (!value.trim() || !connected) return;
+    const now = Date.now();
+    if (now - lastTyping.current < 2000) return;
+    lastTyping.current = now;
+    send("typing", { sender: self.current, name: nameRef.current });
   }
   function sendReaction(emoji: string) {
     const reactionId = createId();
@@ -526,7 +629,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const volumePercent = muted ? 0 : volume * 100;
   return <section className="room">
     <div className="roomHeading">
-      <div><h1>Room</h1><p className="muted status"><span className={`dot ${connected ? "online" : ""}`} />{status} · {people.length} {people.length === 1 ? "person" : "people"}{host ? " · You’re host" : ""}</p></div>
+      <div><h1>Room</h1><p className="muted status"><span className={`dot ${connected ? "online" : ""}`} />{status} · {people.length} {people.length === 1 ? "person" : "people"}{host ? " · You’re host" : controller ? " · You’re co-host" : ""}</p></div>
       <div className="actions">
         {!connected && <button className="primary" onClick={() => setAttempt((n) => n + 1)}>Reconnect</button>}
         <button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
@@ -544,6 +647,13 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
             </span>
             <span className="personName">{label}</span>
             {person.host && <span className="hostBadge">host</span>}
+            {!person.host && cohosts.includes(person.id) && <span className="hostBadge cohostBadge">co-host</span>}
+            {host && !person.host && person.id !== selfId && (
+              <button className="cohostButton" onClick={() => toggleCohost(person.id)}
+                title={cohosts.includes(person.id) ? "Remove co-host" : "Make co-host"}>
+                {cohosts.includes(person.id) ? "remove" : "make co-host"}
+              </button>
+            )}
           </span>;
         })}
         {people.length === 0 && <span className="muted">Just you so far</span>}
@@ -554,7 +664,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       </form>
     </div>
     {connected && !host && !hostId.current && <p className="muted">Waiting for the host to connect.</p>}
-    {host && <form className="sourceForm" onSubmit={(e) => {
+    {controller && <form className="sourceForm" onSubmit={(e) => {
       e.preventDefault();
       const source = parseVideo(url);
       if (!source) { setError("Enter a YouTube, MP4, WebM or MKV URL."); return; }
@@ -568,15 +678,15 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     {error && <p className="error" role="alert">{error}</p>}
     <div className="roomGrid" ref={stage}>
     <div className="stage">
-      <div className="screen" ref={screen}>
+      <div className="screen" ref={screen} style={{ boxShadow: `0 0 90px 12px ${glow}` }}>
         {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
           onEnd={() => {
-            if (!hostRef.current) return;
+            if (!controllerRef.current) return;
             if (queueRef.current.length > 0) playNext();
             else change({ playing: false, time: player.current?.read().time ?? 0 });
           }}
           onError={(message) => { setMediaError(message); setReady(false); isReady.current = false; }}
-          onBlocked={() => setBlocked(true)} /> : <p>{host ? "Load a video to start" : "Waiting for a video"}</p>}
+          onBlocked={() => setBlocked(true)} /> : <p>{controller ? "Load a video to start" : "Waiting for a video"}</p>}
         {source && <div className={`screenOverlay${canControl || blocked ? " clickable" : ""}`} onClick={clickScreen}>
           {!playback.playing && ready && <span className="centerPlay"><PlayIcon /></span>}
         </div>}
@@ -635,11 +745,11 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           </button>
         ))}
       </div>}
-      {!host && source && <p className="muted">Playback is controlled by the host.</p>}
+      {!controller && source && <p className="muted">Playback is controlled by the host.</p>}
       <div className="playlistPanel">
         <div className="playlistHead">
           <h2>Playlist{queue.length > 0 ? ` · ${queue.length}` : ""}</h2>
-          {host && queue.length > 0 && <button className="nextButton" disabled={!connected} onClick={playNext}>
+          {controller && queue.length > 0 && <button className="nextButton" disabled={!connected} onClick={playNext}>
             <SkipForwardIcon /> Play next
           </button>}
         </div>
@@ -647,7 +757,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           <input aria-label="Suggest a video" type="url" placeholder="YouTube, MP4, WebM or MKV link"
             value={suggestUrl} disabled={!connected} onChange={(e) => setSuggestUrl(e.target.value)} />
           <button className="primary" disabled={!connected || !suggestUrl.trim()}>
-            {host ? "Add" : "Suggest"}
+            {controller ? "Add" : "Suggest"}
           </button>
         </form>
         {pending.length > 0 && <>
@@ -658,7 +768,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
                 src={`https://i.ytimg.com/vi/${youtubeId(item)}/mqdefault.jpg`} />}
               <span className="playlistLabel" title={itemLabel(item, titles)}>{itemLabel(item, titles)}</span>
               <span className="playlistBy">{item.by || "Guest"}</span>
-              {host
+              {controller
                 ? <span className="playlistActions">
                     <button className="iconButton acceptButton" aria-label="Accept suggestion" title="Accept"
                       onClick={() => acceptSuggestion(item.id)}><CheckIcon /></button>
@@ -677,7 +787,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
                 src={`https://i.ytimg.com/vi/${youtubeId(item)}/mqdefault.jpg`} />}
               <span className="playlistLabel" title={itemLabel(item, titles)}>{itemLabel(item, titles)}</span>
                 <span className="playlistBy">{item.by || "Guest"}</span>
-                {host && <span className="playlistActions">
+                {controller && <span className="playlistActions">
                   <button className="iconButton" aria-label="Play this video" title="Play now"
                     disabled={!connected} onClick={() => playFromPlaylist(item.id)}><PlayIcon /></button>
                   <button className="iconButton denyButton" aria-label="Remove from playlist" title="Remove"
@@ -686,7 +796,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
               </li>)}
             </ol>
           : <p className="muted playlistEmpty">
-              {host ? "Nothing queued yet. Add a video or accept a suggestion."
+              {controller ? "Nothing queued yet. Add a video or accept a suggestion."
                 : "Nothing queued yet. Suggest a video for the host."}
             </p>}
       </div>
@@ -717,10 +827,14 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           </div>;
         })}
       </div>
+      <p className="typingLine" aria-live="polite">
+        {Object.values(typing).length > 0 &&
+          `${Object.values(typing).map((t) => t.name || "Guest").join(", ")} ${Object.values(typing).length === 1 ? "is" : "are"} typing…`}
+      </p>
       <form className="chatForm" onSubmit={(e) => { e.preventDefault(); sendChat(); }}>
         <input aria-label="Chat message" placeholder={connected ? "Message…" : "Connecting…"}
           maxLength={500} value={chatInput} disabled={!connected}
-          onChange={(e) => setChatInput(e.target.value)} />
+          onChange={(e) => { setChatInput(e.target.value); maybeTyping(e.target.value); }} />
         <button className="primary iconButton" disabled={!connected || !chatInput.trim()}
           aria-label="Send message" title="Send">
           <SendIcon />

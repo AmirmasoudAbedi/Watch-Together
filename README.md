@@ -27,6 +27,9 @@ There is no database and no custom server. The site is a static Next.js export, 
 - Simple room chat with join/leave notes — nothing is stored, messages live only while you're in the room
 - Playlist: anyone can suggest a video, the host accepts or denies it, then plays from the queue (auto-plays the next one when a video ends); YouTube items show their real title and thumbnail
 - Two fullscreen modes: with controls and chat, or video only (nothing else on screen)
+- Ambient glow around the screen that matches the video's colors (sampled live for file videos, from the thumbnail for YouTube)
+- Chat typing indicator ("Sara is typing…")
+- Co-hosts: the host can make other people co-hosts from the people row — they get full playback and playlist control beside the main host
 - Installable PWA: add it to your home screen / desktop and it opens like an app (an **Install app** button appears in the header when your browser supports it)
 - Warm, dark "cozy cinema" interface with [Feather icons](https://feathericons.com)
 - Fully static: deploy it to GitHub Pages, Netlify, or any static host
