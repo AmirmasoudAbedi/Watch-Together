@@ -262,3 +262,7 @@ npm test           # unit tests (Node's built-in test runner)
 The tests cover room ID generation, video URL parsing, and playback snapshot validation. The sync logic itself is exercised by opening a room in two browsers.
 
 Built with Next.js, React, and TypeScript. Icons are [Feather](https://feathericons.com) (MIT), inlined as SVG so there is no icon dependency.
+
+## License
+
+[MIT](LICENSE) © Amirmasoud Abedi
