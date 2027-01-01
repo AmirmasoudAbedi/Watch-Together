@@ -7,8 +7,19 @@ import { createId } from "../lib/id";
 import { Player, type PlayerHandle } from "./player";
 import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon, VolumeIcon, VolumeLowIcon, VolumeXIcon } from "./icons";
 
-type Person = { id: string; host: boolean };
-type Message = { sender: string; state?: Playback; target?: string };
+type Person = { id: string; host: boolean; name: string };
+type Message = { sender: string; state?: Playback; target?: string; emoji?: string; reactionId?: string };
+type Reaction = { id: string; emoji: string; left: number };
+const REACTIONS = ["❤️", "😂", "🔥", "👏", "😮"];
+const AVATAR_COLORS = ["#e9a13b", "#d97757", "#a3b18a", "#7fb3b0", "#c39bd3", "#e5989b"];
+function cleanName(value: unknown): string {
+  return typeof value === "string" ? value.trim().slice(0, 24) : "";
+}
+function avatarColor(seed: string): string {
+  let hash = 0;
+  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
+}
 const empty = (): Playback => ({ source: null, playing: false, time: 0, at: Date.now(), revision: 0 });
 const ablyKey = process.env.NEXT_PUBLIC_ABLY_KEY;
 const sourceKey = (state: Playback) => state.source ? `${state.source.kind}:${state.source.url}` : "";
@@ -41,6 +52,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [fullscreen, setFullscreen] = useState(false);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
+  const [nameInput, setNameInput] = useState("");
+  const [reactions, setReactions] = useState<Reaction[]>([]);
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -50,12 +63,25 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const self = useRef("");
   const hostId = useRef("");
   const online = useRef(false);
+  const nameRef = useRef("");
+  const seenReactions = useRef(new Set<string>());
 
   const send = useCallback((event: string, payload: Message) => {
     if (!online.current || !channel.current) return;
     void channel.current.publish(event, payload).catch(() => {
       if (online.current) setStatus("Sync connection interrupted");
     });
+  }, []);
+
+  const addReaction = useCallback((reactionId: string, emoji: string) => {
+    if (!REACTIONS.includes(emoji) || seenReactions.current.has(reactionId)) return;
+    seenReactions.current.add(reactionId);
+    const reaction = { id: reactionId, emoji, left: 8 + Math.random() * 80 };
+    setReactions((current) => [...current.slice(-29), reaction]);
+    window.setTimeout(() => {
+      setReactions((current) => current.filter((r) => r.id !== reactionId));
+      seenReactions.current.delete(reactionId);
+    }, 2600);
   }, []);
 
   const store = useCallback((next: Playback) => {
@@ -79,6 +105,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
 
   useEffect(() => {
     if (!ablyKey) { setStatus("Add an Ably key to connect."); return; }
+    nameRef.current = cleanName(localStorage.getItem("watch-name"));
+    setNameInput(nameRef.current);
     const creator = sessionStorage.getItem(`watch-host:${id}`) === "yes";
     hostRef.current = creator;
     setHost(creator);
@@ -103,7 +131,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         if (!active || version !== presenceVersion) return;
         const valid: Person[] = members.flatMap((member) =>
           member.clientId && typeof member.data?.host === "boolean"
-            ? [{ id: member.clientId, host: member.data.host }] : []);
+            ? [{ id: member.clientId, host: member.data.host, name: cleanName(member.data.name) }] : []);
+        valid.sort((a, b) => Number(b.host) - Number(a.host) || a.name.localeCompare(b.name));
         setPeople(valid);
         const nextHost = valid.find((p) => p.host)?.id ?? "";
         if (!creator && hostId.current && hostId.current !== nextHost) {
@@ -155,9 +184,16 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
             }
           }
         });
+        await roomChannel.subscribe("reaction", (message) => {
+          const payload = message.data as Message | undefined;
+          if (active && payload && message.clientId === payload.sender &&
+            typeof payload.emoji === "string" && typeof payload.reactionId === "string") {
+            addReaction(payload.reactionId, payload.emoji);
+          }
+        });
         await roomChannel.presence.subscribe(() => { void refreshPresence(); });
         if (!active) return;
-        await roomChannel.presence.enter({ host: creator });
+        await roomChannel.presence.enter({ host: creator, name: nameRef.current });
         if (!active) return;
         initialized = true;
         resume();
@@ -181,7 +217,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       channel.current = null; hostId.current = "";
       client.close();
     };
-  }, [id, attempt, publish, send, store]);
+  }, [id, attempt, publish, send, store, addReaction]);
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -261,6 +297,22 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     localStorage.setItem("watch-muted", next ? "yes" : "no");
   }
 
+  function commitName() {
+    const next = cleanName(nameInput);
+    setNameInput(next);
+    if (next === nameRef.current) return;
+    nameRef.current = next;
+    localStorage.setItem("watch-name", next);
+    if (online.current && channel.current) {
+      void channel.current.presence.update({ host: hostRef.current, name: next }).catch(() => {});
+    }
+  }
+  function sendReaction(emoji: string) {
+    const reactionId = createId();
+    addReaction(reactionId, emoji);
+    send("reaction", { sender: self.current, emoji, reactionId });
+  }
+
   const actions = useRef({ toggle, skip, toggleFullscreen, toggleMute });
   actions.current = { toggle, skip, toggleFullscreen, toggleMute };
   useEffect(() => {
@@ -305,6 +357,26 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         <button onClick={onLeave}>Leave</button>
       </div>
     </div>
+    <div className="peopleRow">
+      <div className="people" aria-label="People in the room">
+        {people.map((person) => {
+          const label = person.name || (person.host ? "Host" : "Guest");
+          return <span key={person.id} className={`person${person.id === self.current ? " self" : ""}`}
+            title={person.id === self.current ? `${label} (you)` : label}>
+            <span className="avatar" style={{ background: avatarColor(person.id) }} aria-hidden="true">
+              {label.charAt(0).toUpperCase()}
+            </span>
+            <span className="personName">{label}</span>
+            {person.host && <span className="hostBadge">host</span>}
+          </span>;
+        })}
+        {people.length === 0 && <span className="muted">Just you so far</span>}
+      </div>
+      <form className="nameForm" onSubmit={(e) => { e.preventDefault(); commitName(); }}>
+        <input aria-label="Your name" placeholder="Your name" maxLength={24}
+          value={nameInput} onChange={(e) => setNameInput(e.target.value)} onBlur={commitName} />
+      </form>
+    </div>
     {connected && !host && !hostId.current && <p className="muted">Waiting for the host to connect.</p>}
     {host && <form className="sourceForm" onSubmit={(e) => {
       e.preventDefault();
@@ -327,6 +399,13 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         {source && <div className={`screenOverlay${canControl || blocked ? " clickable" : ""}`} onClick={clickScreen}>
           {!playback.playing && ready && <span className="centerPlay"><PlayIcon /></span>}
         </div>}
+        <div className="reactionLayer" aria-hidden="true">
+          {reactions.map((reaction) => (
+            <span key={reaction.id} className="floatReaction" style={{ left: `${reaction.left}%` }}>
+              {reaction.emoji}
+            </span>
+          ))}
+        </div>
       </div>
       {blocked && <p className="enableRow"><button onClick={clickScreen}>Enable playback</button></p>}
       {source && <div className="controls">
@@ -362,6 +441,14 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           title={fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}>
           {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
         </button>
+      </div>}
+      {source && <div className="reactionBar" aria-label="Send a reaction">
+        {REACTIONS.map((emoji) => (
+          <button key={emoji} className="reactionButton" disabled={!connected}
+            aria-label={`React with ${emoji}`} onClick={() => sendReaction(emoji)}>
+            {emoji}
+          </button>
+        ))}
       </div>}
       {!host && source && <p className="muted">Playback is controlled by the host.</p>}
     </div>

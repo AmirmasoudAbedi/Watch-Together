@@ -22,7 +22,8 @@ There is no database and no custom server. The site is a static Next.js export, 
   - Fullscreen
 - Click the video itself to play or pause (host)
 - Keyboard shortcuts (see below)
-- Live connection status and participant count
+- Live connection status, participant avatars with a host badge, and optional display names
+- Floating emoji reactions everyone in the room can send
 - Warm, dark "cozy cinema" interface with [Feather icons](https://feathericons.com)
 - Fully static: deploy it to GitHub Pages, Netlify, or any static host
 
@@ -41,7 +42,8 @@ There is no database and no custom server. The site is a static Next.js export, 
 1. Open the room link you received, or paste it (or just the room ID) into **Join a room** on the home page.
 2. Wait for the host to load a video. Playback then follows the host.
 3. Your volume, mute, and fullscreen are yours — they don't affect anyone else.
-4. If your browser blocks sound from starting automatically, click **Enable playback** once.
+4. Set your name in the **Your name** field so others see who you are, and use the reaction buttons under the video to float an emoji over the screen for everyone.
+5. If your browser blocks sound from starting automatically, click **Enable playback** once.
 
 ### Controls
 

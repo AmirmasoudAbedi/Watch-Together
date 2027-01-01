@@ -218,3 +218,73 @@ label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 7px; }
   button { padding: 8px 11px; }
   .iconButton { padding: 8px; min-width: 36px; }
 }
+
+.peopleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.people { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; }
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 11px 3px 3px;
+  font-size: 13px;
+}
+.person.self { border-color: var(--accent); }
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #241708;
+}
+.personName { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hostBadge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  background: var(--accent);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.nameForm input { width: 150px; padding: 7px 11px; border-radius: 999px; font-size: 14px; }
+.reactionLayer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.floatReaction {
+  position: absolute;
+  bottom: 12px;
+  font-size: 30px;
+  animation: floatUp 2.6s ease-out forwards;
+}
+@keyframes floatUp {
+  0% { transform: translateY(0) scale(.7); opacity: 0; }
+  12% { opacity: 1; transform: translateY(-24px) scale(1.15); }
+  100% { transform: translateY(-46vh) scale(1); opacity: 0; }
+}
+.reactionBar { display: flex; gap: 6px; justify-content: flex-end; margin: 2px 0 8px; }
+.reactionButton {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  display: grid;
+  place-items: center;
+}
+.reactionButton:hover:not(:disabled) { transform: translateY(-2px); }
+@media (prefers-reduced-motion: reduce) {
+  .floatReaction { animation-duration: .01s; }
+  .centerPlay { animation: none; }
+}
