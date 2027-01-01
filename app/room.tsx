@@ -1,0 +1,242 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createClient, type PubSubClient, type RealtimeChannel } from "@ably/pubsub-device";
+import { parseVideo, position, validPlayback, type Playback } from "../lib/video";
+import { createId } from "../lib/id";
+import { Player, type PlayerHandle } from "./player";
+
+type Person = { id: string; host: boolean };
+type Message = { sender: string; state?: Playback; target?: string };
+const empty = (): Playback => ({ source: null, playing: false, time: 0, at: Date.now(), revision: 0 });
+const ablyKey = process.env.NEXT_PUBLIC_ABLY_KEY;
+const sourceKey = (state: Playback) => state.source ? `${state.source.kind}:${state.source.url}` : "";
+function formatTime(seconds: number) {
+  const n = Math.max(0, Math.floor(seconds || 0));
+  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+}
+
+export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
+  const [host, setHost] = useState(false);
+  const [status, setStatus] = useState("Connecting");
+  const [connected, setConnected] = useState(false);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [playback, setPlayback] = useState<Playback>(empty);
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const [mediaError, setMediaError] = useState("");
+  const [blocked, setBlocked] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [clock, setClock] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const state = useRef(playback);
+  const player = useRef<PlayerHandle>(null);
+  const channel = useRef<RealtimeChannel | null>(null);
+  const isReady = useRef(false);
+  const hostRef = useRef(false);
+  const self = useRef("");
+  const hostId = useRef("");
+  const online = useRef(false);
+
+  const send = useCallback((event: string, payload: Message) => {
+    if (!online.current || !channel.current) return;
+    void channel.current.publish(event, payload).catch(() => {
+      if (online.current) setStatus("Sync connection interrupted");
+    });
+  }, []);
+
+  const store = useCallback((next: Playback) => {
+    const changed = sourceKey(state.current) !== sourceKey(next);
+    state.current = next;
+    if (changed) {
+      isReady.current = false;
+      setReady(false); setDuration(0); setMediaError(""); setBlocked(false);
+    }
+    setPlayback(next);
+    setClock(position(next));
+  }, []);
+
+  const publish = useCallback(() => {
+    const current = state.current;
+    const time = isReady.current && player.current ? player.current.read().time : position(current);
+    const snapshot = { ...current, time, at: Date.now() };
+    state.current = snapshot;
+    send("state", { sender: self.current, state: snapshot });
+  }, [send]);
+
+  useEffect(() => {
+    if (!ablyKey) { setStatus("Add an Ably key to connect."); return; }
+    const creator = sessionStorage.getItem(`watch-host:${id}`) === "yes";
+    hostRef.current = creator;
+    setHost(creator);
+    self.current = createId();
+    let active = true;
+    let initialized = false;
+    let presenceVersion = 0;
+    let client: PubSubClient;
+    try {
+      client = createClient({ key: ablyKey, clientId: self.current });
+    } catch {
+      setStatus("Invalid Ably configuration");
+      return;
+    }
+    if (!creator) store(empty());
+    const roomChannel = client.channels.get(`watch:${id}`);
+    channel.current = roomChannel;
+    const refreshPresence = async () => {
+      const version = ++presenceVersion;
+      try {
+        const members = await roomChannel.presence.get();
+        if (!active || version !== presenceVersion) return;
+        const valid: Person[] = members.flatMap((member) =>
+          member.clientId && typeof member.data?.host === "boolean"
+            ? [{ id: member.clientId, host: member.data.host }] : []);
+        setPeople(valid);
+        const nextHost = valid.find((p) => p.host)?.id ?? "";
+        if (!creator && hostId.current && hostId.current !== nextHost) {
+          store(empty());
+        }
+        hostId.current = nextHost;
+        if (!creator && hostId.current) send("request", { sender: self.current });
+      } catch {
+        if (active) setStatus("Could not update participants");
+      }
+    };
+    const resume = () => {
+      if (!active || !initialized || client.connection.state !== "connected") return;
+      online.current = true; setConnected(true); setStatus("Connected");
+      if (creator) publish(); else send("request", { sender: self.current });
+      void refreshPresence();
+    };
+    client.connection.on("connected", resume);
+    client.connection.on(["disconnected", "suspended", "failed", "closed"], () => {
+      if (!active) return;
+      online.current = false; setConnected(false); setStatus("Connection lost");
+    });
+    roomChannel.on("failed", () => {
+      if (active) { online.current = false; setConnected(false); setStatus("Room connection failed"); }
+    });
+    void (async () => {
+      try {
+        await roomChannel.subscribe("request", (message) => {
+          const payload = message.data as Message | undefined;
+          if (active && creator && payload && message.clientId === payload.sender) {
+            const current = state.current;
+            const time = isReady.current && player.current ? player.current.read().time : position(current);
+            send("state", { sender: self.current, target: payload.sender, state: { ...current, time, at: Date.now() } });
+          }
+        });
+        await roomChannel.subscribe("state", (message) => {
+          const payload = message.data as Message | undefined;
+          if (!active || creator || !payload || message.clientId !== payload.sender || payload.sender !== hostId.current ||
+            (payload.target && payload.target !== self.current) || !validPlayback(payload.state)) return;
+          const next = payload.state;
+          if (next.revision < state.current.revision) return;
+          const same = sourceKey(state.current) === sourceKey(next);
+          store(next);
+          if (same && isReady.current && player.current) {
+            const actual = player.current.read();
+            const target = position(next);
+            if (Math.abs(actual.time - target) > 0.8 || actual.playing !== next.playing) {
+              player.current.apply(target, next.playing);
+            }
+          }
+        });
+        await roomChannel.presence.subscribe(() => { void refreshPresence(); });
+        if (!active) return;
+        await roomChannel.presence.enter({ host: creator });
+        if (!active) return;
+        initialized = true;
+        resume();
+      } catch {
+        if (active) { online.current = false; setConnected(false); setStatus("Could not connect to Ably"); }
+      }
+    })();
+    const timer = window.setInterval(() => {
+      if (!online.current) return;
+      if (creator) publish();
+      else send("request", { sender: self.current });
+    }, 3000);
+    const ticker = window.setInterval(() => {
+      const current = state.current;
+      setClock(isReady.current && player.current ? player.current.read().time : position(current));
+      if (isReady.current && player.current) setDuration(player.current.read().duration);
+    }, 500);
+    return () => {
+      active = false; online.current = false;
+      clearInterval(timer); clearInterval(ticker);
+      channel.current = null; hostId.current = "";
+      client.close();
+    };
+  }, [id, attempt, publish, send, store]);
+
+  function change(next: Partial<Playback>) {
+    if (!hostRef.current || !online.current) return;
+    const current = state.current;
+    const nextState: Playback = {
+      ...current, time: isReady.current && player.current ? player.current.read().time : position(current),
+      ...next, at: Date.now(), revision: current.revision + 1,
+    };
+    store(nextState);
+    if (isReady.current) player.current?.apply(nextState.time, nextState.playing);
+    send("state", { sender: self.current, state: nextState });
+  }
+  function onReady() {
+    isReady.current = true; setReady(true); setMediaError("");
+    const current = state.current;
+    player.current?.apply(position(current), current.playing);
+    setDuration(player.current?.read().duration ?? 0);
+  }
+  async function copyLink() {
+    if (["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) {
+      setError("This localhost link only works on this device. Open the app using your PC’s Wi-Fi address or deploy it to Netlify to share it.");
+    }
+    if (!navigator.clipboard) {
+      window.prompt("Copy this room link", window.location.href);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true); window.setTimeout(() => setCopied(false), 2000);
+    } catch { setError("Could not copy automatically. Copy the address from your browser."); }
+  }
+  const source = playback.source;
+  return <section className="room">
+    <div className="roomHeading">
+      <div><h1>Room</h1><p className="muted status"><span className={`dot ${connected ? "online" : ""}`} />{status} · {people.length} {people.length === 1 ? "person" : "people"}{host ? " · You’re host" : ""}</p></div>
+      <div className="actions"><button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button><button onClick={onLeave}>Leave</button></div>
+    </div>
+    {!connected && <button onClick={() => setAttempt((n) => n + 1)}>Reconnect</button>}
+    {connected && !host && !hostId.current && <p className="muted">Waiting for the host to connect.</p>}
+    {host && <form className="sourceForm" onSubmit={(e) => {
+      e.preventDefault();
+      const source = parseVideo(url);
+      if (!source) { setError("Enter a YouTube, MP4, WebM or MKV URL."); return; }
+      setError(""); setMediaError("");
+      change({ source, time: 0, playing: false });
+    }}>
+      <label htmlFor="video-url">Video URL</label>
+      <div className="row"><input id="video-url" type="url" placeholder="YouTube, MP4, WebM or MKV link" value={url} onChange={(e) => setUrl(e.target.value)} required />
+        <button className="primary" disabled={!connected}>Load</button></div>
+    </form>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="screen">
+      {source ? <Player key={sourceKey(playback)} ref={player} source={source} onReady={onReady}
+        onEnd={() => { if (hostRef.current) change({ playing: false, time: player.current?.read().time ?? 0 }); }}
+        onError={(message) => { setMediaError(message); setReady(false); isReady.current = false; }}
+        onBlocked={() => setBlocked(true)} /> : <p>{host ? "Load a video to start" : "Waiting for a video"}</p>}
+    </div>
+    {mediaError && <p className="error" role="alert">{mediaError}</p>}
+    {blocked && <p><button onClick={() => { setBlocked(false); player.current?.apply(position(state.current), state.current.playing); }}>Enable playback</button></p>}
+    {source && <div className="controls">
+      {host && <button disabled={!ready || !connected} onClick={() => change({ playing: !state.current.playing })}>{playback.playing ? "Pause" : "Play"}</button>}
+      <span className="time">{formatTime(clock)}</span>
+      <input aria-label="Seek video" type="range" min={0} max={duration || 1} step={0.1} value={Math.min(clock, duration || 1)}
+        disabled={!host || !ready || !connected || !duration} onChange={(e) => change({ time: Number(e.target.value) })} />
+      <span className="time">{formatTime(duration)}</span>
+    </div>}
+    {!host && source && <p className="muted">Playback is controlled by the host.</p>}
+  </section>;
+}
