@@ -14,7 +14,12 @@ const ablyKey = process.env.NEXT_PUBLIC_ABLY_KEY;
 const sourceKey = (state: Playback) => state.source ? `${state.source.kind}:${state.source.url}` : "";
 function formatTime(seconds: number) {
   const n = Math.max(0, Math.floor(seconds || 0));
-  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+  const hours = Math.floor(n / 3600);
+  const minutes = Math.floor((n % 3600) / 60);
+  const secs = String(n % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}`
+    : `${minutes}:${secs}`;
 }
 
 export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
@@ -288,12 +293,18 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     } catch { setError("Could not copy automatically. Copy the address from your browser."); }
   }
   const source = playback.source;
+  const progressPercent = duration > 0
+    ? Math.min(100, Math.max(0, ((scrub ?? clock) / duration) * 100)) : 0;
+  const volumePercent = muted ? 0 : volume * 100;
   return <section className="room">
     <div className="roomHeading">
       <div><h1>Room</h1><p className="muted status"><span className={`dot ${connected ? "online" : ""}`} />{status} · {people.length} {people.length === 1 ? "person" : "people"}{host ? " · You’re host" : ""}</p></div>
-      <div className="actions"><button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button><button onClick={onLeave}>Leave</button></div>
+      <div className="actions">
+        {!connected && <button className="primary" onClick={() => setAttempt((n) => n + 1)}>Reconnect</button>}
+        <button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
+        <button onClick={onLeave}>Leave</button>
+      </div>
     </div>
-    {!connected && <button onClick={() => setAttempt((n) => n + 1)}>Reconnect</button>}
     {connected && !host && !hostId.current && <p className="muted">Waiting for the host to connect.</p>}
     {host && <form className="sourceForm" onSubmit={(e) => {
       e.preventDefault();
@@ -332,7 +343,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           <RotateCwIcon /><span>10</span>
         </button>
         <span className="time">{formatTime(scrub ?? clock)}</span>
-        <input aria-label="Seek video" type="range" min={0} max={duration || 1} step={0.1}
+        <input className="progress" aria-label="Seek video" type="range" min={0} max={duration || 1} step={0.1}
+          style={{ "--fill": `${progressPercent}%` } as React.CSSProperties}
           value={Math.min(scrub ?? clock, duration || 1)}
           disabled={!canControl || !duration}
           onChange={(e) => setScrub(Number(e.target.value))}
@@ -343,6 +355,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           {muted || volume === 0 ? <VolumeXIcon /> : volume < 0.5 ? <VolumeLowIcon /> : <VolumeIcon />}
         </button>
         <input className="volume" aria-label="Volume" type="range" min={0} max={1} step={0.05}
+          style={{ "--fill": `${volumePercent}%` } as React.CSSProperties}
           value={muted ? 0 : volume} onChange={(e) => changeVolume(Number(e.target.value))} />
         <button className="iconButton" onClick={() => void toggleFullscreen()}
           aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
