@@ -5,7 +5,7 @@ import { createClient, type PubSubClient, type RealtimeChannel } from "@ably/pub
 import { parseVideo, position, validPlayback, type Playback } from "../lib/video";
 import { createId } from "../lib/id";
 import { Player, type PlayerHandle } from "./player";
-import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon } from "./icons";
+import { MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RotateCcwIcon, RotateCwIcon, VolumeIcon, VolumeLowIcon, VolumeXIcon } from "./icons";
 
 type Person = { id: string; host: boolean };
 type Message = { sender: string; state?: Playback; target?: string };
@@ -34,6 +34,8 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [attempt, setAttempt] = useState(0);
   const [scrub, setScrub] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
   const state = useRef(playback);
   const player = useRef<PlayerHandle>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -182,6 +184,18 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
     return () => document.removeEventListener("fullscreenchange", update);
   }, []);
 
+  useEffect(() => {
+    const saved = Number(localStorage.getItem("watch-volume"));
+    if (Number.isFinite(saved) && saved >= 0 && saved <= 1 && localStorage.getItem("watch-volume") !== null) {
+      setVolume(saved);
+    }
+    setMuted(localStorage.getItem("watch-muted") === "yes");
+  }, []);
+
+  useEffect(() => {
+    if (ready) player.current?.setVolume(volume, muted);
+  }, [volume, muted, ready]);
+
   function change(next: Partial<Playback>) {
     if (!hostRef.current || !online.current) return;
     const current = state.current;
@@ -228,6 +242,38 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       setError("Fullscreen is not available in this browser.");
     }
   }
+  function changeVolume(next: number) {
+    setVolume(next);
+    localStorage.setItem("watch-volume", String(next));
+    if (next > 0 && muted) {
+      setMuted(false);
+      localStorage.setItem("watch-muted", "no");
+    }
+  }
+  function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    localStorage.setItem("watch-muted", next ? "yes" : "no");
+  }
+
+  const actions = useRef({ toggle, skip, toggleFullscreen, toggleMute });
+  actions.current = { toggle, skip, toggleFullscreen, toggleMute };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key === " " && target?.closest("button")) return;
+      const key = e.key.toLowerCase();
+      if (key === " " || key === "k") { e.preventDefault(); actions.current.toggle(); }
+      else if (key === "arrowleft" || key === "j") { e.preventDefault(); actions.current.skip(-10); }
+      else if (key === "arrowright" || key === "l") { e.preventDefault(); actions.current.skip(10); }
+      else if (key === "f") void actions.current.toggleFullscreen();
+      else if (key === "m") actions.current.toggleMute();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   async function copyLink() {
     if (["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) {
       setError("This localhost link only works on this device. Open the app using your PC’s Wi-Fi address or deploy it to Netlify to share it.");
@@ -274,15 +320,15 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       {blocked && <p className="enableRow"><button onClick={clickScreen}>Enable playback</button></p>}
       {source && <div className="controls">
         <button className="iconButton" disabled={!canControl} onClick={toggle}
-          aria-label={playback.playing ? "Pause" : "Play"} title={playback.playing ? "Pause" : "Play"}>
+          aria-label={playback.playing ? "Pause" : "Play"} title={playback.playing ? "Pause (Space)" : "Play (Space)"}>
           {playback.playing ? <PauseIcon /> : <PlayIcon />}
         </button>
         <button className="iconButton skipButton" disabled={!canControl} onClick={() => skip(-10)}
-          aria-label="Back 10 seconds" title="Back 10 seconds">
+          aria-label="Back 10 seconds" title="Back 10 seconds (←)">
           <RotateCcwIcon /><span>10</span>
         </button>
         <button className="iconButton skipButton" disabled={!canControl} onClick={() => skip(10)}
-          aria-label="Forward 10 seconds" title="Forward 10 seconds">
+          aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">
           <RotateCwIcon /><span>10</span>
         </button>
         <span className="time">{formatTime(scrub ?? clock)}</span>
@@ -292,9 +338,15 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
           onChange={(e) => setScrub(Number(e.target.value))}
           onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek} />
         <span className="time">{formatTime(duration)}</span>
+        <button className="iconButton" onClick={toggleMute}
+          aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute (M)" : "Mute (M)"}>
+          {muted || volume === 0 ? <VolumeXIcon /> : volume < 0.5 ? <VolumeLowIcon /> : <VolumeIcon />}
+        </button>
+        <input className="volume" aria-label="Volume" type="range" min={0} max={1} step={0.05}
+          value={muted ? 0 : volume} onChange={(e) => changeVolume(Number(e.target.value))} />
         <button className="iconButton" onClick={() => void toggleFullscreen()}
           aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-          title={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
+          title={fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}>
           {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
         </button>
       </div>}

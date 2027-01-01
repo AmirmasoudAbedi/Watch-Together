@@ -6,6 +6,7 @@ import type { VideoSource } from "../lib/video";
 type YTPlayer = {
   playVideo(): void; pauseVideo(): void; seekTo(time: number, allow: boolean): void;
   getCurrentTime(): number; getDuration(): number; getPlayerState(): number; destroy(): void;
+  setVolume(volume: number): void; mute(): void; unMute(): void;
 };
 type YTNamespace = {
   Player: new (element: HTMLElement, options: {
@@ -42,6 +43,7 @@ function loadYouTube() {
 export type PlayerHandle = {
   read(): { time: number; duration: number; playing: boolean };
   apply(time: number, playing: boolean): void;
+  setVolume(volume: number, muted: boolean): void;
 };
 
 export const Player = forwardRef<PlayerHandle, {
@@ -73,6 +75,16 @@ export const Player = forwardRef<PlayerHandle, {
         const p = yt.current;
         if (Math.abs(p.getCurrentTime() - time) > 0.3) p.seekTo(time, true);
         if (playing) p.playVideo(); else p.pauseVideo();
+      }
+    },
+    setVolume(volume, muted) {
+      const v = video.current;
+      if (v) {
+        v.volume = Math.max(0, Math.min(1, volume));
+        v.muted = muted;
+      } else if (yt.current) {
+        yt.current.setVolume(Math.round(Math.max(0, Math.min(1, volume)) * 100));
+        if (muted) yt.current.mute(); else yt.current.unMute();
       }
     },
   }), []);
